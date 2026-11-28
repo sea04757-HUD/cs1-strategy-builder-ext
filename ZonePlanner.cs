@@ -22,6 +22,8 @@ namespace StrategyBuilderExtMod
         private const float MinEnclosedLength = 44f;
         private const float PollutionSafeDist = 120f;
         private const float PollutionSafeDistSq = PollutionSafeDist * PollutionSafeDist;
+        private const float HighwayBufferDist = 96f;
+        private const float HighwayBufferDistSq = HighwayBufferDist * HighwayBufferDist;
         private const float SameCourtyardTolSq = 36f * 36f;
         private const float OtherZoneProximitySq = 36f * 36f;
         private const float SpatialCellSize = 128f;
@@ -269,6 +271,26 @@ namespace StrategyBuilderExtMod
                 }
             }
 
+            // 4. Keep highway exit/entry ramp junctions clear (96m queue buffer) to prevent highway backup
+            List<Vector3> highwayJunctions = CollectHighwayJunctionPoints();
+            bool avoidedHighwayBuffer = false;
+            if (highwayJunctions.Count > 0 && activeList.Count > 0)
+            {
+                List<BlockCandidate> clearList = new List<BlockCandidate>();
+                for (int i = 0; i < activeList.Count; i++)
+                {
+                    if (MinDistSq2D(activeList[i].Center, highwayJunctions) >= HighwayBufferDistSq)
+                    {
+                        clearList.Add(activeList[i]);
+                    }
+                }
+                if (clearList.Count > 0)
+                {
+                    avoidedHighwayBuffer = (clearList.Count < activeList.Count);
+                    activeList = clearList;
+                }
+            }
+
             int cellCount = 0;
             int blockCount = 0;
             Vector3 sample = Vector3.zero;
@@ -353,6 +375,7 @@ namespace StrategyBuilderExtMod
             result["districtId"] = districtId;
             result["requestedCells"] = requestedCells;
             result["interiorOnly"] = usedInteriorOnly;
+            result["avoidedHighwayBuffer"] = avoidedHighwayBuffer;
 
             if (execute)
             {
@@ -735,6 +758,49 @@ namespace StrategyBuilderExtMod
             return zoneKey == "res_low" || zoneKey == "res_high"
                 || zoneKey == "com_low" || zoneKey == "com_high"
                 || zoneKey == "industrial" || zoneKey == "office";
+        }
+
+        private static List<Vector3> CollectHighwayJunctionPoints()
+        {
+            List<Vector3> points = new List<Vector3>();
+            NetManager nm = NetManager.instance;
+            if (nm == null || nm.m_nodes.m_buffer == null || nm.m_segments.m_buffer == null)
+            {
+                return points;
+            }
+
+            NetNode[] nodes = nm.m_nodes.m_buffer;
+            NetSegment[] segs = nm.m_segments.m_buffer;
+            int nodeLimit = Math.Min((int)nm.m_nodes.m_size, nodes.Length);
+
+            for (int nId = 1; nId < nodeLimit; nId++)
+            {
+                NetNode.Flags nFlags = nodes[nId].m_flags;
+                if ((nFlags & NetNode.Flags.Created) == 0 || (nFlags & NetNode.Flags.Deleted) != 0)
+                {
+                    continue;
+                }
+
+                bool hasHighway = false;
+                bool hasLocalRoad = false;
+                for (int s = 0; s < 8; s++)
+                {
+                    ushort segId = nodes[nId].GetSegment(s);
+                    if (segId == 0 || segId >= segs.Length) continue;
+                    NetInfo info = segs[segId].Info;
+                    if (info == null) continue;
+                    RoadBaseAI roadAi = info.m_netAI as RoadBaseAI;
+                    if (roadAi == null) continue;
+                    if (roadAi.m_highwayRules) hasHighway = true;
+                    else hasLocalRoad = true;
+                }
+
+                if (hasHighway && hasLocalRoad)
+                {
+                    points.Add(nodes[nId].m_position);
+                }
+            }
+            return points;
         }
 
         private static ItemClass.Zone ResolveZone(string zoneKey)

@@ -6,7 +6,7 @@ namespace StrategyBuilderExtMod
 {
     public sealed class ModInfo : IUserMod
     {
-        public const string VersionString = "1.0.0-builder";
+        public const string VersionString = "1.1.0-builder";
         public static volatile bool IsEnabled = true;
 
         private static int _defaultCells = 80;
